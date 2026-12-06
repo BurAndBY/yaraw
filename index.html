@@ -10,7 +10,8 @@
     <body>
         <header class="siteHeader">
             <nav class="viewTabs" aria-label="Tools">
-                <a class="viewTab" id="rankedAnalysisTab" href="/" aria-current="page">Ranked analysis</a>
+                <a class="viewTab" id="rankedAnalysisTab" href="/" aria-current="page">Ranked</a>
+                <a class="viewTab" id="tandemTab" href="/?view=tandem">Tandem</a>
                 <a class="viewTab" id="seedInfoTab" href="/?view=seed">Seed info</a>
             </nav>
             <p class="siteContext" id="siteContext">mcsr.player.feed.stats</p>
@@ -665,6 +666,267 @@
         </div>
         </main>
 
+        <main id="tandemView" hidden>
+            <!--Tandem Nameplate-->
+            <div class="bubble" id="tandemNameplate">
+                <div style="float: left; width: 34%;border: 2px;" id="tandemPlayerModelContainer">
+                    <img src="images/defaultSkin.webp" onerror="this.onerror=null; this.src='images/defaultSkin.webp'" alt="Player Model" width="150" height="140" id="tandemPlayerModel">
+                </div>
+                <div style="float: left; width: 65%;height: 45%;" id="tandemPlayerNameContainer">
+                    <input id="tandemPlayerName" placeholder="(Search For Player)" autocomplete="off">
+                </div>
+
+                <div style="float: left; width: 65%;" id="tandemPlayerInfoContainer">
+                    <h2 id="tandemPbLabel">PB: N/A</h2>
+                    <h2 id="tandemWinRateLabel">W/L%: N/A</h2>
+                    <h2 id="tandemEloLabel" class="eloLabel">
+                        <span class="tandemRankIcon" id="tandemRankIcon" aria-hidden="true" hidden></span>
+                        <span class="eloText" id="tandemEloText">Rating: N/A</span>
+                    </h2>
+                    <h2 id="tandemBestDuoLabel" hidden>Best Duo: <button type="button" class="tandemInlineLink" id="tandemBestDuoBtn"></button></h2>
+                </div>
+
+                <div style="align-items: center; text-align: center; justify-content: center; width: 50%; margin: auto;display: none;" id="tandemNameplateLoading">
+                    <img id="tandemNameplateParrot" src="gifs/BlueParrotDancing.gif" alt="Blue Parrot Dancing" style="width: 128px;height: 128px;">
+                </div>
+            </div>
+
+            <!--Tandem Config UI-->
+            <div id="tandemConfigUI" style="display: none;">
+                <div class="tandemFilterGroup" role="group" aria-label="Match type">
+                    <span class="tandemFilterLabel">Queue</span>
+                    <div class="tandemSegmented">
+                        <button type="button" class="tandemSegBtn" data-tandem-type="rated" aria-pressed="true">Ranked</button>
+                        <button type="button" class="tandemSegBtn" data-tandem-type="custom" aria-pressed="false">Custom</button>
+                    </div>
+                </div>
+
+                <div class="tandemFilterGroup" role="group" aria-label="Role filter">
+                    <span class="tandemFilterLabel">Role</span>
+                    <div class="tandemSegmented">
+                        <button type="button" class="tandemSegBtn" data-tandem-role="all" aria-pressed="true">All <span class="tandemRoleCount" id="tandemAllCount"></span></button>
+                        <button type="button" class="tandemSegBtn" data-tandem-role="lead" aria-pressed="false"><img class="tandemRoleIcon" src="images/tandem/roles/lead.png" alt="" aria-hidden="true">Lead <span class="tandemRoleCount" id="tandemLeadCount"></span></button>
+                        <button type="button" class="tandemSegBtn" data-tandem-role="wing" aria-pressed="false"><img class="tandemRoleIcon" src="images/tandem/roles/wing.png" alt="" aria-hidden="true">Wing <span class="tandemRoleCount" id="tandemWingCount"></span></button>
+                    </div>
+                </div>
+
+                <div class="tandemMatchCountWrap" id="tandemMatchCountChanger">
+                    <input type="range" min="1" max="100" value="20" class="slider" id="tandemMatchCountSlider">
+                    <h3>Matches:</h3>
+                    <input id="tandemMatchCount" placeholder="20" value="20" autocomplete="off">
+                </div>
+            </div>
+
+            <!--Tandem Loading / Status-->
+            <div id="tandemLoadingScreen">
+                <h1 id="tandemLoadingText">Type ign in (search for player) field to search</h1>
+                <img id="tandemLoadingParrot" src="gifs/BlueParrotDancing.gif" alt="Blue Parrot Dancing" style="width: 128px;height: 128px;display: none;">
+            </div>
+
+            <!--Tandem Data Sections-->
+            <div id="tandemDataWrap" style="display: none;">
+                <!--Filtered Role & Queue Summary Strip-->
+                <div class="tandemSummaryStrip" id="tandemSummaryStrip">
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel">Filtered Matches</span>
+                        <strong id="tandemFilteredCount">0</strong>
+                    </div>
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel" id="tandemRecordLabel">Winrate</span>
+                        <strong id="tandemFilteredRecord">N/A</strong>
+                    </div>
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel">Completions</span>
+                        <strong id="tandemFilteredCompletions">0 (N/A)</strong>
+                    </div>
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel">Best / Avg Time</span>
+                        <strong id="tandemFilteredTimes">N/A</strong>
+                    </div>
+                </div>
+
+                <ul id="tandemData">
+                    <!--Splits-->
+                    <li>
+                        <div class="bubble">
+                            <h1>Splits</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/Grass_Block.webp" alt="Overworld" class="dataIcon"></td>
+                                        <td><h3>Overworld<br><span id="tandem_overworldSplit">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Netherrack.webp" alt="Nether Terrain" class="dataIcon"></td>
+                                        <td><h3>Nether Terrain<br><span id="tandem_netherSplit">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Gold_Block.webp" alt="Bastion" class="dataIcon"></td>
+                                        <td><h3>Bastion<br><span id="tandem_bastionSplit">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Nether_Bricks.webp" alt="Fortress" class="dataIcon"></td>
+                                        <td><h3>Fortress<br><span id="tandem_fortressSplit">N/A (0)</span></h3></td>
+                                    </tr>
+                                </table>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/Portal.webp" alt="Blind" class="dataIcon"></td>
+                                        <td><h3>Blind<br><span id="tandem_blindSplit">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/End_Frame.webp" alt="Stronghold" class="dataIcon"></td>
+                                        <td><h3>Stronghold<br><span id="tandem_strongholdSplit">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Endstone.webp" alt="End" class="dataIcon"></td>
+                                        <td><h3>End<br><span id="tandem_endSplit">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Dragon_Egg.webp" alt="Completion" class="dataIcon"></td>
+                                        <td><h3>Completion<br><span id="tandem_completionSplits">N/A</span></h3></td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+
+                    <!--Timestamps-->
+                    <li>
+                        <div class="bubble">
+                            <h1>Timestamps</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/Netherrack.webp" alt="Enter Nether" class="dataIcon"></td>
+                                        <td><h3>Enter Nether<br><span id="tandem_netherTimestamp">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Gold_Block.webp" alt="Enter Bastion" class="dataIcon"></td>
+                                        <td><h3>Enter Bastion<br><span id="tandem_bastionTimestamp">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Nether_Bricks.webp" alt="Enter Fortress" class="dataIcon"></td>
+                                        <td><h3>Enter Fortress<br><span id="tandem_fortressTimestamp">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Portal.webp" alt="Blind" class="dataIcon"></td>
+                                        <td><h3>Blind<br><span id="tandem_blindTimestamp">N/A (0)</span></h3></td>
+                                    </tr>
+                                </table>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/End_Frame.webp" alt="Enter Stronghold" class="dataIcon"></td>
+                                        <td><h3>Enter Stronghold<br><span id="tandem_strongholdTimestamp">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Endstone.webp" alt="Enter End" class="dataIcon"></td>
+                                        <td><h3>Enter End<br><span id="tandem_endTimestamp">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Dragon_Egg.webp" alt="Avg Completion" class="dataIcon"></td>
+                                        <td><h3>Avg Completion<br><span id="tandem_avgCompletion">N/A (0)</span></h3></td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+
+                    <!--Overworlds-->
+                    <li>
+                        <div class="bubble">
+                            <h1>Overworlds</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/Chest.webp" alt="Buried Treasure" class="dataIcon"></td>
+                                        <td><h3>Buried Treasure<br><span id="tandem_bt">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Village.webp" alt="Village" class="dataIcon"></td>
+                                        <td><h3>Village<br><span id="tandem_village">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Shipwreck.webp" alt="Shipwreck" class="dataIcon"></td>
+                                        <td><h3>Shipwreck<br><span id="tandem_shipwreck">N/A (0)</span></h3></td>
+                                    </tr>
+                                </table>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/Desert Temple.webp" alt="Desert Temple" width="56" height="48"></td>
+                                        <td><h3>Desert Temple<br><span id="tandem_dt">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Ruined Portal.webp" alt="Ruined Portal" width="48" height="56"></td>
+                                        <td><h3>Ruined Portal<br><span id="tandem_rp">N/A (0)</span></h3></td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+
+                    <!--Bastions-->
+                    <li>
+                        <div class="bubble">
+                            <h1>Bastions</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/Bridge.webp" alt="Bridge" class="bastionDataIcon"></td>
+                                        <td><h3>Bridge<br><span id="tandem_bridge">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Housing.webp" alt="Housing" class="bastionDataIcon"></td>
+                                        <td><h3>Housing<br><span id="tandem_housing">N/A (0)</span></h3></td>
+                                    </tr>
+                                </table>
+                                <table>
+                                    <tr>
+                                        <td><img src="images/Stables.webp" alt="Stables" class="bastionDataIcon"></td>
+                                        <td><h3>Stables<br><span id="tandem_stables">N/A (0)</span></h3></td>
+                                    </tr>
+                                    <tr>
+                                        <td><img src="images/Treasure.webp" alt="Treasure" class="bastionDataIcon"></td>
+                                        <td><h3>Treasure<br><span id="tandem_treasure">N/A (0)</span></h3></td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+
+                    <!--Recent Matches-->
+                    <li>
+                        <div class="bubble tandemMatchesBubble">
+                            <div class="tandemMatchesHeader">
+                                <h1>Recent Matches</h1>
+                                <span class="tandemMatchesMeta" id="tandemMatchesMeta"></span>
+                            </div>
+                            <hr>
+                            <div class="tandemMatchesTableWrap">
+                                <table class="tandemMatchesTable">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Role</th>
+                                            <th scope="col">Result</th>
+                                            <th scope="col">Time</th>
+                                            <th scope="col">Teammate</th>
+                                            <th scope="col">Seed / Bastion</th>
+                                            <th scope="col">RNG</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="tandemMatchesBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+        </main>
+
         <main id="seedInfoView" hidden>
             <section class="seedHero">
                 <div>
@@ -783,5 +1045,6 @@
 
         <script src="index.js"></script>
         <script src="seed-info.js"></script>
+        <script src="tandem.js"></script>
     </body>
 </html>

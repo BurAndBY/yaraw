@@ -1449,12 +1449,16 @@ async function versus_call_Ranked_GetUserMatches() {
 
 // On Page load (if in a subdirectory)
 const currentPath = window.location.pathname.slice(1);
-const seedInfoRequested = new URLSearchParams(window.location.search).get("view") === "seed";
+const requestedView = new URLSearchParams(window.location.search).get("view");
+const seedInfoRequested = requestedView === "seed";
+const tandemRequested = requestedView === "tandem";
 
 setSeasonValue(defaultSeason);
 
 if (seedInfoRequested) {
     PageTitle.textContent = "Seed Info | Ranked Analysis";
+} else if (tandemRequested) {
+    PageTitle.textContent = "Tandem | Ranked Analysis";
 } else if (currentPath && currentPath != "versus") {
     ign = currentPath;
     previousName = ign;

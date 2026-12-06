@@ -245,13 +245,17 @@
     }
 
     const rankedView = document.getElementById("rankedAnalysisView");
+    const tandemView = document.getElementById("tandemView");
     const seedView = document.getElementById("seedInfoView");
     const rankedTab = document.getElementById("rankedAnalysisTab");
+    const tandemTab = document.getElementById("tandemTab");
     const seedTab = document.getElementById("seedInfoTab");
     const siteContext = document.getElementById("siteContext");
     const pageTitle = document.getElementById("pageTitle");
     const currentUrl = new URL(window.location.href);
-    const isSeedView = currentUrl.searchParams.get("view") === "seed";
+    const currentView = currentUrl.searchParams.get("view");
+    const isSeedView = currentView === "seed";
+    const isTandemView = currentView === "tandem";
 
     configureTabs();
     if (!isSeedView) return;
@@ -292,18 +296,50 @@
         const rankedUrl = new URL(window.location.href);
         rankedUrl.searchParams.delete("view");
         rankedUrl.searchParams.delete("seed");
+        rankedUrl.searchParams.delete("player");
+        rankedUrl.searchParams.delete("type");
+        rankedUrl.searchParams.delete("role");
+
+        const tandemUrl = new URL(window.location.href);
+        tandemUrl.pathname = "/";
+        tandemUrl.searchParams.delete("seed");
+        tandemUrl.searchParams.set("view", "tandem");
 
         const seedUrl = new URL(window.location.href);
+        seedUrl.pathname = "/";
+        seedUrl.searchParams.delete("player");
+        seedUrl.searchParams.delete("type");
+        seedUrl.searchParams.delete("role");
         seedUrl.searchParams.set("view", "seed");
 
         rankedTab.href = rankedUrl.pathname + rankedUrl.search + rankedUrl.hash;
+        if (tandemTab) tandemTab.href = tandemUrl.pathname + tandemUrl.search + tandemUrl.hash;
         seedTab.href = seedUrl.pathname + seedUrl.search + seedUrl.hash;
-        rankedTab.toggleAttribute("aria-current", !isSeedView);
-        seedTab.toggleAttribute("aria-current", isSeedView);
-        rankedView.hidden = isSeedView;
+
+        const isRankedView = !isSeedView && !isTandemView;
+        setTabCurrent(rankedTab, isRankedView);
+        setTabCurrent(tandemTab, isTandemView);
+        setTabCurrent(seedTab, isSeedView);
+
+        rankedView.hidden = !isRankedView;
+        if (tandemView) tandemView.hidden = !isTandemView;
         seedView.hidden = !isSeedView;
-        siteContext.textContent = isSeedView ? "mcsr.seed.rng.preview" : "mcsr.player.feed.stats";
-        if (isSeedView) pageTitle.textContent = "Seed Info | Ranked Analysis";
+
+        if (isSeedView) {
+            siteContext.textContent = "mcsr.seed.rng.preview";
+            pageTitle.textContent = "Seed Info | Ranked Analysis";
+        } else if (isTandemView) {
+            siteContext.textContent = "mcsr.tandem.feed.stats";
+            pageTitle.textContent = "Tandem | Ranked Analysis";
+        } else {
+            siteContext.textContent = "mcsr.player.feed.stats";
+        }
+    }
+
+    function setTabCurrent(tab, active) {
+        if (!tab) return;
+        if (active) tab.setAttribute("aria-current", "page");
+        else tab.removeAttribute("aria-current");
     }
 
     function bindControls() {

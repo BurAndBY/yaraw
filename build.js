@@ -9,6 +9,7 @@ const files = [
     "index.html",
     "index.js",
     "seed-info.js",
+    "tandem.js",
     "styles.css",
     "favicon.ico",
     "Lexend.woff2"
