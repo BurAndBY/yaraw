@@ -50,11 +50,17 @@
         treasure: "Treasure"
     };
 
+    const SPLIT_KEYS = ["overworld", "nether", "bastion", "fortress", "blind", "stronghold", "end"];
+    const TIMESTAMP_KEYS = ["enter_nether", "enter_bastion", "enter_fortress", "blind", "enter_stronghold", "enter_end"];
+    const OVERWORLD_KEYS = ["buried_treasure", "village", "shipwreck", "desert_temple", "ruined_portal"];
+    const BASTION_KEYS = ["bridge", "housing", "stables", "treasure"];
+
     const currentUrl = new URL(window.location.href);
     if (currentUrl.searchParams.get("view") !== "tandem") return;
 
-    // Elements
+    // Single-player DOM elements
     const pageTitle = document.getElementById("pageTitle");
+    const singleNameplate = document.getElementById("tandemNameplate");
     const playerModel = document.getElementById("tandemPlayerModel");
     const playerNameInput = document.getElementById("tandemPlayerName");
     const playerNameContainer = document.getElementById("tandemPlayerNameContainer");
@@ -78,6 +84,7 @@
     const matchCountSlider = document.getElementById("tandemMatchCountSlider");
     const matchCountInput = document.getElementById("tandemMatchCount");
 
+    const loadingScreen = document.getElementById("tandemLoadingScreen");
     const loadingText = document.getElementById("tandemLoadingText");
     const loadingParrot = document.getElementById("tandemLoadingParrot");
     const dataWrap = document.getElementById("tandemDataWrap");
@@ -127,7 +134,15 @@
     const matchesMetaEl = document.getElementById("tandemMatchesMeta");
     const matchesBodyEl = document.getElementById("tandemMatchesBody");
 
-    // State
+    // Versus DOM elements
+    const versusButton = document.getElementById("tandemVersusButton");
+    const versusSearch = document.getElementById("tandemVersusSearch");
+    const versusSearchText = document.getElementById("tandemVersusSearchText");
+    const versusWrap = document.getElementById("tandemVersusWrap");
+    const versusGrid = document.getElementById("tandemVersusGrid");
+    const backButton = document.getElementById("tandemBackButton");
+
+    // Single-player state
     let currentIgn = "";
     let currentUser = null;
     let fetchedMatches = [];
@@ -136,6 +151,11 @@
     let matchCount = parseMatchCount(currentUrl.searchParams.get("count"));
     let previousMatchCount = matchCount;
     let requestSerial = 0;
+
+    // Versus state
+    let isVersusMode = false;
+    let versusSearchOpen = false;
+    let versusSlots = [];
 
     // Initialize controls
     syncTypeButtons();
@@ -146,8 +166,22 @@
 
     bindEvents();
 
+    // Check URL for initial state
+    const versusParam = currentUrl.searchParams.get("versus") === "1";
+    const p1Param = (currentUrl.searchParams.get("p1") || "").trim();
+    const p2Param = (currentUrl.searchParams.get("p2") || "").trim();
     const initialPlayer = (currentUrl.searchParams.get("player") || "").trim();
-    if (initialPlayer) {
+
+    if (versusParam && p1Param && p2Param) {
+        enterVersusMode(p1Param, p2Param, {
+            type1: parseMatchType(currentUrl.searchParams.get("type1")),
+            role1: parseRoleFilter(currentUrl.searchParams.get("role1")),
+            count1: parseMatchCount(currentUrl.searchParams.get("count1")),
+            type2: parseMatchType(currentUrl.searchParams.get("type2")),
+            role2: parseRoleFilter(currentUrl.searchParams.get("role2")),
+            count2: parseMatchCount(currentUrl.searchParams.get("count2"))
+        });
+    } else if (initialPlayer) {
         loadPlayer(initialPlayer);
     }
 
@@ -221,6 +255,55 @@
                 matchCountInput.blur();
             }
         });
+
+        versusButton.addEventListener("click", function() {
+            if (!currentIgn) return;
+            versusSearchOpen = !versusSearchOpen;
+            versusButton.setAttribute("aria-pressed", String(versusSearchOpen));
+            if (versusSearchOpen) {
+                dataWrap.style.display = "none";
+                versusSearch.style.display = "block";
+                versusSearchText.value = "";
+                versusSearchText.focus();
+            } else {
+                versusSearch.style.display = "none";
+                if (currentUser) dataWrap.style.display = "block";
+            }
+        });
+
+        versusSearchText.addEventListener("blur", function() {
+            const p2 = versusSearchText.value.trim();
+            if (!p2 || !versusSearchOpen) return;
+            versusSearchOpen = false;
+            versusButton.setAttribute("aria-pressed", "false");
+            versusSearch.style.display = "none";
+            enterVersusMode(currentIgn, p2, {
+                type1: matchType,
+                role1: roleFilter,
+                count1: matchCount,
+                type2: matchType,
+                role2: roleFilter,
+                count2: matchCount
+            });
+        });
+
+        versusSearchText.addEventListener("keydown", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                versusSearchText.blur();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                versusSearchText.value = "";
+                versusSearchOpen = false;
+                versusButton.setAttribute("aria-pressed", "false");
+                versusSearch.style.display = "none";
+                if (currentUser) dataWrap.style.display = "block";
+            }
+        });
+
+        backButton.addEventListener("click", function() {
+            exitVersusMode();
+        });
     }
 
     function commitMatchCount(rawValue) {
@@ -246,6 +329,9 @@
         currentIgn = ign;
         currentUser = null;
         fetchedMatches = [];
+        versusSearchOpen = false;
+        versusSearch.style.display = "none";
+        versusButton.setAttribute("aria-pressed", "false");
 
         playerNameInput.placeholder = ign;
         playerNameInput.value = "";
@@ -283,7 +369,14 @@
             playerNameInput.placeholder = currentIgn;
             playerModel.src = SKIN_RENDER_BASE + encodeURIComponent(currentIgn);
             pageTitle.textContent = currentIgn + " | Tandem";
-            renderNameplate(currentUser);
+            renderNameplateInto(currentUser, {
+                pbLabel,
+                winRateLabel,
+                rankIcon,
+                eloText,
+                bestDuoLabel,
+                bestDuoBtn
+            });
             setNameplateLoading(false);
             updateUrl();
 
@@ -333,22 +426,22 @@
         }
     }
 
-    function renderNameplate(user) {
+    function renderNameplateInto(user, els) {
         const duosStats = user.statistics && user.statistics.total && user.statistics.total.duos
             ? user.statistics.total.duos
             : (user.statistics && user.statistics.season ? user.statistics.season.duos : null);
 
         if (duosStats && duosStats.bestTime > 0) {
-            pbLabel.textContent = "PB: " + formatMs(duosStats.bestTime);
+            els.pbLabel.textContent = "PB: " + formatMs(duosStats.bestTime);
         } else {
-            pbLabel.textContent = "PB: N/A";
+            els.pbLabel.textContent = "PB: N/A";
         }
 
         if (duosStats && duosStats.played > 0) {
             const wr = typeof duosStats.winrate === "number"
                 ? (duosStats.winrate * 100).toFixed(1) + "%"
                 : formatPercent(duosStats.wins, duosStats.wins + duosStats.losses);
-            winRateLabel.replaceChildren(
+            els.winRateLabel.replaceChildren(
                 document.createTextNode("W/L%: " + wr + " ("),
                 createSpan("tandemStatWin", duosStats.wins + "W"),
                 document.createTextNode("-"),
@@ -356,37 +449,37 @@
                 document.createTextNode(")")
             );
         } else {
-            winRateLabel.textContent = "W/L%: N/A";
+            els.winRateLabel.textContent = "W/L%: N/A";
         }
 
         const duosRank = user.duos;
         if (duosRank && typeof duosRank.points === "number" && duosRank.placementsLeft === 0) {
             const tier = getRankTier(duosRank.points);
-            applyRankIcon(tier);
+            applyRankIconTo(els.rankIcon, tier);
             const placeText = duosRank.place ? " (#" + duosRank.place + ")" : "";
-            eloText.textContent = duosRank.points + " " + tier.name + placeText;
+            els.eloText.textContent = duosRank.points + " " + tier.name + placeText;
         } else if (duosRank && duosRank.placementsLeft > 0) {
-            clearRankIcon();
-            eloText.textContent = "Unranked (" + duosRank.placementsLeft + " placements left)";
+            clearRankIconOn(els.rankIcon);
+            els.eloText.textContent = "Unranked (" + duosRank.placementsLeft + " placements left)";
         } else {
-            clearRankIcon();
-            eloText.textContent = "Rating: N/A";
+            clearRankIconOn(els.rankIcon);
+            els.eloText.textContent = "Rating: N/A";
         }
 
         const bestDuo = duosStats && duosStats.bestDuo && duosStats.bestDuo.user ? duosStats.bestDuo : null;
         if (bestDuo) {
-            bestDuoBtn.textContent = bestDuo.user.name + " (" + bestDuo.wins + "W/" + bestDuo.matches + ")";
-            bestDuoBtn.dataset.player = bestDuo.user.name;
-            bestDuoLabel.hidden = false;
+            els.bestDuoBtn.textContent = bestDuo.user.name + " (" + bestDuo.wins + "W/" + bestDuo.matches + ")";
+            els.bestDuoBtn.dataset.player = bestDuo.user.name;
+            els.bestDuoLabel.hidden = false;
         } else {
-            bestDuoLabel.hidden = true;
+            els.bestDuoLabel.hidden = true;
         }
     }
 
     function resetNameplateStats() {
         pbLabel.textContent = "PB: N/A";
         winRateLabel.textContent = "W/L%: N/A";
-        clearRankIcon();
+        clearRankIconOn(rankIcon);
         eloText.textContent = "Rating: N/A";
         bestDuoLabel.hidden = true;
     }
@@ -398,55 +491,51 @@
         return RANK_TIERS[RANK_TIERS.length - 1];
     }
 
-    function applyRankIcon(tier) {
-        rankIcon.hidden = false;
-        rankIcon.title = tier.name;
+    function applyRankIconTo(iconEl, tier) {
+        iconEl.hidden = false;
+        iconEl.title = tier.name;
         if (tier.isWither) {
-            rankIcon.classList.add("isWither");
-            rankIcon.style.backgroundImage = "";
+            iconEl.classList.add("isWither");
+            iconEl.style.backgroundImage = "";
         } else {
-            rankIcon.classList.remove("isWither");
-            rankIcon.style.backgroundImage = "url('images/tandem/rank/" + tier.icon + ".png')";
+            iconEl.classList.remove("isWither");
+            iconEl.style.backgroundImage = "url('images/tandem/rank/" + tier.icon + ".png')";
         }
     }
 
-    function clearRankIcon() {
-        rankIcon.hidden = true;
-        rankIcon.classList.remove("isWither");
-        rankIcon.style.backgroundImage = "";
-        rankIcon.title = "";
+    function clearRankIconOn(iconEl) {
+        iconEl.hidden = true;
+        iconEl.classList.remove("isWither");
+        iconEl.style.backgroundImage = "";
+        iconEl.title = "";
     }
 
-    function findPlayerEntry(match) {
+    function findPlayerEntry(match, userObj, ignFallback) {
         if (!match || !Array.isArray(match.players)) return null;
-        if (currentUser && currentUser.uuid) {
-            const byUuid = match.players.find(p => p.user && p.user.uuid === currentUser.uuid);
+        if (userObj && userObj.uuid) {
+            const byUuid = match.players.find(p => p.user && p.user.uuid === userObj.uuid);
             if (byUuid) return byUuid;
         }
-        const lower = currentIgn.toLowerCase();
+        const lower = (ignFallback || "").toLowerCase();
         return match.players.find(p => p.user && p.user.name && p.user.name.toLowerCase() === lower) || null;
     }
 
-    function renderFilteredStats() {
+    function computeTandemStats(matches, userObj, ignFallback, role, type) {
         let leadTotal = 0;
         let wingTotal = 0;
         const enriched = [];
 
-        for (const match of fetchedMatches) {
-            const player = findPlayerEntry(match);
+        for (const match of matches) {
+            const player = findPlayerEntry(match, userObj, ignFallback);
             if (!player) continue;
             if (player.lead) leadTotal++;
             else wingTotal++;
             enriched.push({ match, player });
         }
 
-        allCountEl.textContent = "(" + enriched.length + ")";
-        leadCountEl.textContent = "(" + leadTotal + ")";
-        wingCountEl.textContent = "(" + wingTotal + ")";
-
         const filtered = enriched.filter(function(item) {
-            if (roleFilter === "lead") return item.player.lead === true;
-            if (roleFilter === "wing") return item.player.lead === false;
+            if (role === "lead") return item.player.lead === true;
+            if (role === "wing") return item.player.lead === false;
             return true;
         });
 
@@ -522,7 +611,6 @@
                 ? match.splits.filter(s => s.uuid === playerUuid && typeof s.time === "number" && s.time >= 0)
                 : [];
 
-            // Keep earliest time per split name
             const splitMap = {};
             for (const s of rawSplits) {
                 if (splitMap[s.split] == null || s.time < splitMap[s.split]) {
@@ -530,7 +618,6 @@
                 }
             }
 
-            // Completion time
             const finishTime = (status === "FINISHED" && player.time > 0)
                 ? player.time
                 : (splitMap.finish > 0 ? splitMap.finish : null);
@@ -544,16 +631,13 @@
                 }
             }
 
-            // Record timestamps
-            for (const key of ["enter_nether", "enter_bastion", "enter_fortress", "blind", "enter_stronghold", "enter_end"]) {
+            for (const key of TIMESTAMP_KEYS) {
                 if (splitMap[key] != null) {
                     timestamps[key][0] += splitMap[key];
                     timestamps[key][1] += 1;
                 }
             }
 
-            // Build chronological milestone list for accurate segment durations
-            // (handles Lead vs Wing differing routes, e.g. Fortress-first or skipping Bastion/Fortress)
             const ordered = Object.entries(splitMap)
                 .map(([name, time]) => ({ name, time }))
                 .sort((a, b) => a.time - b.time);
@@ -574,7 +658,6 @@
                 return best;
             }
 
-            // Overworld split
             if (splitMap.enter_nether != null) {
                 splits.overworld[0] += splitMap.enter_nether;
                 splits.overworld[1] += 1;
@@ -584,14 +667,12 @@
                 }
             }
 
-            // Nether terrain split (enter_nether -> first of bastion/fortress/blind)
             const afterNether = nextSplitAfter("enter_nether", new Set(["enter_bastion", "enter_fortress", "blind"]));
             if (afterNether != null) {
                 splits.nether[0] += afterNether - splitMap.enter_nether;
                 splits.nether[1] += 1;
             }
 
-            // Bastion split
             const afterBastion = nextSplitAfter("enter_bastion", new Set(["enter_fortress", "blind", "enter_stronghold", "enter_end", "finish"]));
             if (afterBastion != null) {
                 const dur = afterBastion - splitMap.enter_bastion;
@@ -603,118 +684,150 @@
                 }
             }
 
-            // Fortress split
             const afterFortress = nextSplitAfter("enter_fortress", new Set(["enter_bastion", "blind", "enter_stronghold", "enter_end", "finish"]));
             if (afterFortress != null) {
                 splits.fortress[0] += afterFortress - splitMap.enter_fortress;
                 splits.fortress[1] += 1;
             }
 
-            // Blind split
             if (splitMap.blind != null && splitMap.enter_stronghold != null && splitMap.enter_stronghold >= splitMap.blind) {
                 splits.blind[0] += splitMap.enter_stronghold - splitMap.blind;
                 splits.blind[1] += 1;
             }
 
-            // Stronghold split
             if (splitMap.enter_stronghold != null && splitMap.enter_end != null && splitMap.enter_end >= splitMap.enter_stronghold) {
                 splits.stronghold[0] += splitMap.enter_end - splitMap.enter_stronghold;
                 splits.stronghold[1] += 1;
             }
 
-            // End split
             if (splitMap.enter_end != null && finishTime != null && finishTime >= splitMap.enter_end) {
                 splits.end[0] += finishTime - splitMap.enter_end;
                 splits.end[1] += 1;
             }
         }
 
-        // Update summary strip
-        const roleName = roleFilter === "lead" ? "Lead" : (roleFilter === "wing" ? "Wing" : "All roles");
-        const queueName = matchType === "rated" ? "Ranked" : "Custom";
-        filteredCountEl.textContent = filtered.length + " / " + enriched.length + " (" + roleName + ")";
-
-        if (matchType === "rated") {
-            recordLabelEl.textContent = "Winrate / Elo";
-            const wrText = (wins + losses) > 0 ? formatPercent(wins, wins + losses) : "N/A";
-            const nodes = [
-                createSpan("tandemStatWin", wins + "W"),
-                document.createTextNode("-"),
-                createSpan("tandemStatLoss", losses + "L"),
-                document.createTextNode(" " + wrText)
-            ];
-            if (hasElo) {
-                nodes.push(document.createTextNode(" ("));
-                nodes.push(createSpan(netElo >= 0 ? "tandemStatWin" : "tandemStatLoss", (netElo >= 0 ? "+" : "") + netElo));
-                nodes.push(document.createTextNode(")"));
-            }
-            filteredRecordEl.replaceChildren(...nodes);
-        } else {
-            recordLabelEl.textContent = "Custom Rooms";
-            filteredRecordEl.textContent = completions + " finished / " + filtered.length + " played";
-        }
-
-        filteredCompletionsEl.textContent = completions + " (" + formatPercent(completions, filtered.length) + ")";
-        const avgCompStr = timestamps.completions[1] > 0 ? formatMs(timestamps.completions[0] / timestamps.completions[1]) : "N/A";
-        const bestStr = bestTime != null ? formatMs(bestTime) : "N/A";
-        filteredTimesEl.textContent = bestStr + " / " + avgCompStr;
-
-        // Update Splits card
-        splitEls.overworld.textContent = formatAvg(splits.overworld);
-        splitEls.nether.textContent = formatAvg(splits.nether);
-        splitEls.bastion.textContent = formatAvg(splits.bastion);
-        splitEls.fortress.textContent = formatAvg(splits.fortress);
-        splitEls.blind.textContent = formatAvg(splits.blind);
-        splitEls.stronghold.textContent = formatAvg(splits.stronghold);
-        splitEls.end.textContent = formatAvg(splits.end);
-
         let splitSum = 0;
         let activeSplitCount = 0;
-        for (const key of ["overworld", "nether", "bastion", "fortress", "blind", "stronghold", "end"]) {
+        for (const key of SPLIT_KEYS) {
             if (splits[key][1] > 0) {
                 splitSum += splits[key][0] / splits[key][1];
                 activeSplitCount++;
             }
         }
-        splitEls.completion.textContent = activeSplitCount === 7
-            ? formatMs(splitSum) + " (Splits)"
-            : "N/A";
+        const completionAvgMs = activeSplitCount === 7 ? splitSum : null;
 
-        // Update Timestamps card
-        timestampEls.enter_nether.textContent = formatAvg(timestamps.enter_nether);
-        timestampEls.enter_bastion.textContent = formatAvg(timestamps.enter_bastion);
-        timestampEls.enter_fortress.textContent = formatAvg(timestamps.enter_fortress);
-        timestampEls.blind.textContent = formatAvg(timestamps.blind);
-        timestampEls.enter_stronghold.textContent = formatAvg(timestamps.enter_stronghold);
-        timestampEls.enter_end.textContent = formatAvg(timestamps.enter_end);
-        timestampEls.avgCompletion.textContent = formatAvg(timestamps.completions);
-
-        // Update Overworlds card
-        for (const key of Object.keys(overworldEls)) {
-            overworldEls[key].textContent = formatAvg(overworlds[key]);
-        }
-
-        // Update Bastions card
-        for (const key of Object.keys(bastionEls)) {
-            bastionEls[key].textContent = formatAvg(bastions[key]);
-        }
-
-        // Update Recent Matches table
-        matchesMetaEl.textContent = queueName + " • " + roleName + " • " + filtered.length + " match" + (filtered.length === 1 ? "" : "es");
-        renderMatchesTable(filtered);
+        return {
+            totalCount: enriched.length,
+            leadTotal,
+            wingTotal,
+            filtered,
+            wins,
+            losses,
+            draws,
+            completions,
+            bestTime,
+            netElo,
+            hasElo,
+            splits,
+            timestamps,
+            overworlds,
+            bastions,
+            completionAvgMs,
+            role,
+            type
+        };
     }
 
-    function renderMatchesTable(filtered) {
-        matchesBodyEl.replaceChildren();
+    function applyComputedStatsToDom(stats, els) {
+        els.allCountEl.textContent = "(" + stats.totalCount + ")";
+        els.leadCountEl.textContent = "(" + stats.leadTotal + ")";
+        els.wingCountEl.textContent = "(" + stats.wingTotal + ")";
+
+        const roleName = stats.role === "lead" ? "Lead" : (stats.role === "wing" ? "Wing" : "All roles");
+        const queueName = stats.type === "rated" ? "Ranked" : "Custom";
+        els.filteredCountEl.textContent = stats.filtered.length + " / " + stats.totalCount + " (" + roleName + ")";
+
+        if (stats.type === "rated") {
+            els.recordLabelEl.textContent = "Winrate / Elo";
+            const wrText = (stats.wins + stats.losses) > 0 ? formatPercent(stats.wins, stats.wins + stats.losses) : "N/A";
+            const nodes = [
+                createSpan("tandemStatWin", stats.wins + "W"),
+                document.createTextNode("-"),
+                createSpan("tandemStatLoss", stats.losses + "L"),
+                document.createTextNode(" " + wrText)
+            ];
+            if (stats.hasElo) {
+                nodes.push(document.createTextNode(" ("));
+                nodes.push(createSpan(stats.netElo >= 0 ? "tandemStatWin" : "tandemStatLoss", (stats.netElo >= 0 ? "+" : "") + stats.netElo));
+                nodes.push(document.createTextNode(")"));
+            }
+            els.filteredRecordEl.replaceChildren(...nodes);
+        } else {
+            els.recordLabelEl.textContent = "Custom Rooms";
+            els.filteredRecordEl.textContent = stats.completions + " finished / " + stats.filtered.length + " played";
+        }
+
+        els.filteredCompletionsEl.textContent = stats.completions + " (" + formatPercent(stats.completions, stats.filtered.length) + ")";
+        const avgCompStr = stats.timestamps.completions[1] > 0 ? formatMs(stats.timestamps.completions[0] / stats.timestamps.completions[1]) : "N/A";
+        const bestStr = stats.bestTime != null ? formatMs(stats.bestTime) : "N/A";
+        els.filteredTimesEl.textContent = bestStr + " / " + avgCompStr;
+
+        for (const key of SPLIT_KEYS) {
+            els.splitEls[key].textContent = formatAvg(stats.splits[key]);
+        }
+        els.splitEls.completion.textContent = stats.completionAvgMs != null
+            ? formatMs(stats.completionAvgMs) + " (Splits)"
+            : "N/A";
+
+        for (const key of TIMESTAMP_KEYS) {
+            els.timestampEls[key].textContent = formatAvg(stats.timestamps[key]);
+        }
+        els.timestampEls.avgCompletion.textContent = formatAvg(stats.timestamps.completions);
+
+        for (const key of OVERWORLD_KEYS) {
+            els.overworldEls[key].textContent = formatAvg(stats.overworlds[key]);
+        }
+
+        for (const key of BASTION_KEYS) {
+            els.bastionEls[key].textContent = formatAvg(stats.bastions[key]);
+        }
+
+        els.matchesMetaEl.textContent = queueName + " • " + roleName + " • " + stats.filtered.length + " match" + (stats.filtered.length === 1 ? "" : "es");
+        renderMatchesTableInto(stats.filtered, stats.type, els.matchesBodyEl, els.onSelectPlayer);
+    }
+
+    function renderFilteredStats() {
+        const stats = computeTandemStats(fetchedMatches, currentUser, currentIgn, roleFilter, matchType);
+        applyComputedStatsToDom(stats, {
+            allCountEl,
+            leadCountEl,
+            wingCountEl,
+            filteredCountEl,
+            recordLabelEl,
+            filteredRecordEl,
+            filteredCompletionsEl,
+            filteredTimesEl,
+            splitEls,
+            timestampEls,
+            overworldEls,
+            bastionEls,
+            matchesMetaEl,
+            matchesBodyEl,
+            onSelectPlayer: loadPlayer
+        });
+    }
+
+    function renderMatchesTableInto(filtered, type, bodyEl, onSelectPlayer) {
+        bodyEl.replaceChildren();
 
         if (filtered.length === 0) {
             const tr = document.createElement("tr");
             const td = document.createElement("td");
             td.colSpan = 6;
             td.className = "tandemEmptyRow";
-            td.textContent = "No " + (matchType === "rated" ? "ranked" : "custom") + " matches found for this role filter.";
+            td.textContent = "No " + (type === "rated" ? "ranked" : "custom") + " matches found for this role filter.";
             tr.appendChild(td);
-            matchesBodyEl.appendChild(tr);
+            bodyEl.appendChild(tr);
             return;
         }
 
@@ -793,7 +906,7 @@
                     btn.className = "tandemInlineLink";
                     btn.textContent = mate.user.name;
                     btn.addEventListener("click", function() {
-                        loadPlayer(mate.user.name);
+                        onSelectPlayer(mate.user.name);
                     });
                     mateTd.appendChild(btn);
                 });
@@ -821,8 +934,634 @@
             }
 
             tr.append(roleTd, resultTd, timeTd, mateTd, seedTd, rngTd);
-            matchesBodyEl.appendChild(tr);
+            bodyEl.appendChild(tr);
         }
+    }
+
+    // ===== Tandem Versus Mode =====
+    function enterVersusMode(p1, p2, opts) {
+        isVersusMode = true;
+        singleNameplate.style.display = "none";
+        configUI.style.display = "none";
+        loadingScreen.style.display = "none";
+        dataWrap.style.display = "none";
+        versusSearch.style.display = "none";
+        versusWrap.style.display = "block";
+
+        versusGrid.replaceChildren();
+        versusSlots = [
+            createVersusSlot(0, p1, opts.type1, opts.role1, opts.count1),
+            createVersusSlot(1, p2, opts.type2, opts.role2, opts.count2)
+        ];
+
+        versusSlots.forEach(slot => versusGrid.appendChild(slot.colEl));
+        updateUrl();
+
+        loadVersusSlot(versusSlots[0]);
+        loadVersusSlot(versusSlots[1]);
+    }
+
+    function exitVersusMode() {
+        const p1Slot = versusSlots[0];
+        const p1Name = p1Slot ? p1Slot.ign : currentIgn;
+        if (p1Slot) {
+            matchType = p1Slot.matchType;
+            roleFilter = p1Slot.roleFilter;
+            matchCount = p1Slot.matchCount;
+            previousMatchCount = matchCount;
+            syncTypeButtons();
+            syncRoleButtons();
+            matchCountSlider.value = String(matchCount);
+            matchCountInput.value = String(matchCount);
+        }
+
+        isVersusMode = false;
+        versusSlots = [];
+        versusGrid.replaceChildren();
+        versusWrap.style.display = "none";
+        singleNameplate.style.display = "";
+        loadingScreen.style.display = "";
+
+        if (p1Name) {
+            loadPlayer(p1Name);
+        } else {
+            updateUrl();
+        }
+    }
+
+    function createVersusSlot(index, initialIgn, initialType, initialRole, initialCount) {
+        const col = document.createElement("div");
+        col.className = "tandemVersusCol";
+        const mirroredClass = index === 1 ? " isMirrored" : "";
+
+        col.innerHTML = `
+            <div class="bubble tandemVersusNameplate">
+                <div style="float: left; width: 32%;">
+                    <img src="images/defaultSkin.webp" onerror="this.onerror=null; this.src='images/defaultSkin.webp'" alt="Player Model" class="tandemVersusModel${mirroredClass}" data-slot="model">
+                </div>
+                <div style="float: left; width: 68%;">
+                    <input class="tandemVersusNameInput" placeholder="${escapeAttr(initialIgn)}" autocomplete="off" data-slot="nameInput">
+                    <div class="tandemVersusInfo" data-slot="info">
+                        <h2 data-slot="pb">PB: N/A</h2>
+                        <h2 data-slot="wr">W/L%: N/A</h2>
+                        <h2 class="eloLabel">
+                            <span class="tandemRankIcon" data-slot="rankIcon" aria-hidden="true" hidden></span>
+                            <span data-slot="eloText">Rating: N/A</span>
+                        </h2>
+                        <h2 data-slot="bestDuoLabel" hidden>Best Duo: <button type="button" class="tandemInlineLink" data-slot="bestDuoBtn"></button></h2>
+                    </div>
+                </div>
+            </div>
+
+            <div class="tandemVersusConfig">
+                <div class="tandemFilterGroup" role="group" aria-label="Match type">
+                    <span class="tandemFilterLabel">Queue</span>
+                    <div class="tandemSegmented">
+                        <button type="button" class="tandemSegBtn" data-slot-type="rated" aria-pressed="false">Ranked</button>
+                        <button type="button" class="tandemSegBtn" data-slot-type="custom" aria-pressed="false">Custom</button>
+                    </div>
+                </div>
+
+                <div class="tandemFilterGroup" role="group" aria-label="Role filter">
+                    <span class="tandemFilterLabel">Role</span>
+                    <div class="tandemSegmented">
+                        <button type="button" class="tandemSegBtn" data-slot-role="all" aria-pressed="false">All <span class="tandemRoleCount" data-slot="allCount"></span></button>
+                        <button type="button" class="tandemSegBtn" data-slot-role="lead" aria-pressed="false"><img class="tandemRoleIcon" src="images/tandem/roles/lead.png" alt="" aria-hidden="true">Lead <span class="tandemRoleCount" data-slot="leadCount"></span></button>
+                        <button type="button" class="tandemSegBtn" data-slot-role="wing" aria-pressed="false"><img class="tandemRoleIcon" src="images/tandem/roles/wing.png" alt="" aria-hidden="true">Wing <span class="tandemRoleCount" data-slot="wingCount"></span></button>
+                    </div>
+                </div>
+
+                <div class="tandemMatchCountWrap">
+                    <input type="range" min="1" max="100" value="${initialCount}" class="slider" data-slot="countSlider">
+                    <h3>Matches:</h3>
+                    <input class="tandemMatchCountInput" style="width: 38px; padding: 4px 0; border: 0; font-size: 12px; font-weight: 500; text-align: center;" value="${initialCount}" placeholder="${initialCount}" autocomplete="off" data-slot="countInput">
+                </div>
+            </div>
+
+            <div class="tandemVersusLoading" data-slot="loading" style="display: none;">
+                <p data-slot="loadingText">Loading . .</p>
+                <img src="${randomParrot()}" alt="Loading" data-slot="loadingParrot">
+            </div>
+
+            <div data-slot="dataWrap" style="display: none;">
+                <div class="tandemSummaryStrip">
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel">Filtered Matches</span>
+                        <strong data-slot="filteredCount">0</strong>
+                    </div>
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel" data-slot="recordLabel">Winrate</span>
+                        <strong data-slot="filteredRecord">N/A</strong>
+                    </div>
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel">Completions</span>
+                        <strong data-slot="filteredCompletions">0 (N/A)</strong>
+                    </div>
+                    <div class="tandemSummaryStat">
+                        <span class="tandemSummaryLabel">Best / Avg Time</span>
+                        <strong data-slot="filteredTimes">N/A</strong>
+                    </div>
+                </div>
+
+                <ul>
+                    <li>
+                        <div class="bubble">
+                            <h1>Splits</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr><td><img src="images/Grass_Block.webp" alt="Overworld" class="dataIcon"></td><td><h3>Overworld<br><span data-split="overworld">N/A (0)</span><span class="tandemDiff" data-split-diff="overworld"></span></h3></td></tr>
+                                    <tr><td><img src="images/Netherrack.webp" alt="Nether Terrain" class="dataIcon"></td><td><h3>Nether Terrain<br><span data-split="nether">N/A (0)</span><span class="tandemDiff" data-split-diff="nether"></span></h3></td></tr>
+                                    <tr><td><img src="images/Gold_Block.webp" alt="Bastion" class="dataIcon"></td><td><h3>Bastion<br><span data-split="bastion">N/A (0)</span><span class="tandemDiff" data-split-diff="bastion"></span></h3></td></tr>
+                                    <tr><td><img src="images/Nether_Bricks.webp" alt="Fortress" class="dataIcon"></td><td><h3>Fortress<br><span data-split="fortress">N/A (0)</span><span class="tandemDiff" data-split-diff="fortress"></span></h3></td></tr>
+                                </table>
+                                <table>
+                                    <tr><td><img src="images/Portal.webp" alt="Blind" class="dataIcon"></td><td><h3>Blind<br><span data-split="blind">N/A (0)</span><span class="tandemDiff" data-split-diff="blind"></span></h3></td></tr>
+                                    <tr><td><img src="images/End_Frame.webp" alt="Stronghold" class="dataIcon"></td><td><h3>Stronghold<br><span data-split="stronghold">N/A (0)</span><span class="tandemDiff" data-split-diff="stronghold"></span></h3></td></tr>
+                                    <tr><td><img src="images/Endstone.webp" alt="End" class="dataIcon"></td><td><h3>End<br><span data-split="end">N/A (0)</span><span class="tandemDiff" data-split-diff="end"></span></h3></td></tr>
+                                    <tr><td><img src="images/Dragon_Egg.webp" alt="Completion" class="dataIcon"></td><td><h3>Completion<br><span data-split="completion">N/A</span><span class="tandemDiff" data-split-diff="completion"></span></h3></td></tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+                    <li>
+                        <div class="bubble">
+                            <h1>Timestamps</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr><td><img src="images/Netherrack.webp" alt="Enter Nether" class="dataIcon"></td><td><h3>Enter Nether<br><span data-ts="enter_nether">N/A (0)</span><span class="tandemDiff" data-ts-diff="enter_nether"></span></h3></td></tr>
+                                    <tr><td><img src="images/Gold_Block.webp" alt="Enter Bastion" class="dataIcon"></td><td><h3>Enter Bastion<br><span data-ts="enter_bastion">N/A (0)</span><span class="tandemDiff" data-ts-diff="enter_bastion"></span></h3></td></tr>
+                                    <tr><td><img src="images/Nether_Bricks.webp" alt="Enter Fortress" class="dataIcon"></td><td><h3>Enter Fortress<br><span data-ts="enter_fortress">N/A (0)</span><span class="tandemDiff" data-ts-diff="enter_fortress"></span></h3></td></tr>
+                                    <tr><td><img src="images/Portal.webp" alt="Blind" class="dataIcon"></td><td><h3>Blind<br><span data-ts="blind">N/A (0)</span><span class="tandemDiff" data-ts-diff="blind"></span></h3></td></tr>
+                                </table>
+                                <table>
+                                    <tr><td><img src="images/End_Frame.webp" alt="Enter Stronghold" class="dataIcon"></td><td><h3>Enter Stronghold<br><span data-ts="enter_stronghold">N/A (0)</span><span class="tandemDiff" data-ts-diff="enter_stronghold"></span></h3></td></tr>
+                                    <tr><td><img src="images/Endstone.webp" alt="Enter End" class="dataIcon"></td><td><h3>Enter End<br><span data-ts="enter_end">N/A (0)</span><span class="tandemDiff" data-ts-diff="enter_end"></span></h3></td></tr>
+                                    <tr><td><img src="images/Dragon_Egg.webp" alt="Avg Completion" class="dataIcon"></td><td><h3>Avg Completion<br><span data-ts="avgCompletion">N/A (0)</span><span class="tandemDiff" data-ts-diff="avgCompletion"></span></h3></td></tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+                    <li>
+                        <div class="bubble">
+                            <h1>Overworlds</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr><td><img src="images/Chest.webp" alt="Buried Treasure" class="dataIcon"></td><td><h3>Buried Treasure<br><span data-ow="buried_treasure">N/A (0)</span><span class="tandemDiff" data-ow-diff="buried_treasure"></span></h3></td></tr>
+                                    <tr><td><img src="images/Village.webp" alt="Village" class="dataIcon"></td><td><h3>Village<br><span data-ow="village">N/A (0)</span><span class="tandemDiff" data-ow-diff="village"></span></h3></td></tr>
+                                    <tr><td><img src="images/Shipwreck.webp" alt="Shipwreck" class="dataIcon"></td><td><h3>Shipwreck<br><span data-ow="shipwreck">N/A (0)</span><span class="tandemDiff" data-ow-diff="shipwreck"></span></h3></td></tr>
+                                </table>
+                                <table>
+                                    <tr><td><img src="images/Desert Temple.webp" alt="Desert Temple" width="56" height="48"></td><td><h3>Desert Temple<br><span data-ow="desert_temple">N/A (0)</span><span class="tandemDiff" data-ow-diff="desert_temple"></span></h3></td></tr>
+                                    <tr><td><img src="images/Ruined Portal.webp" alt="Ruined Portal" width="48" height="56"></td><td><h3>Ruined Portal<br><span data-ow="ruined_portal">N/A (0)</span><span class="tandemDiff" data-ow-diff="ruined_portal"></span></h3></td></tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+                    <li>
+                        <div class="bubble">
+                            <h1>Bastions</h1>
+                            <hr>
+                            <div>
+                                <table>
+                                    <tr><td><img src="images/Bridge.webp" alt="Bridge" class="bastionDataIcon"></td><td><h3>Bridge<br><span data-bastion="bridge">N/A (0)</span><span class="tandemDiff" data-bastion-diff="bridge"></span></h3></td></tr>
+                                    <tr><td><img src="images/Housing.webp" alt="Housing" class="bastionDataIcon"></td><td><h3>Housing<br><span data-bastion="housing">N/A (0)</span><span class="tandemDiff" data-bastion-diff="housing"></span></h3></td></tr>
+                                </table>
+                                <table>
+                                    <tr><td><img src="images/Stables.webp" alt="Stables" class="bastionDataIcon"></td><td><h3>Stables<br><span data-bastion="stables">N/A (0)</span><span class="tandemDiff" data-bastion-diff="stables"></span></h3></td></tr>
+                                    <tr><td><img src="images/Treasure.webp" alt="Treasure" class="bastionDataIcon"></td><td><h3>Treasure<br><span data-bastion="treasure">N/A (0)</span><span class="tandemDiff" data-bastion-diff="treasure"></span></h3></td></tr>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+                    <li>
+                        <div class="bubble tandemMatchesBubble">
+                            <div class="tandemMatchesHeader">
+                                <h1>Recent Matches</h1>
+                                <span class="tandemMatchesMeta" data-slot="matchesMeta"></span>
+                            </div>
+                            <hr>
+                            <div class="tandemMatchesTableWrap">
+                                <table class="tandemMatchesTable">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Role</th>
+                                            <th scope="col">Result</th>
+                                            <th scope="col">Time</th>
+                                            <th scope="col">Teammate</th>
+                                            <th scope="col">Seed / Bastion</th>
+                                            <th scope="col">RNG</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody data-slot="matchesBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+        `;
+
+        const q = sel => col.querySelector(sel);
+        const slot = {
+            index,
+            colEl: col,
+            ign: initialIgn,
+            user: null,
+            matches: [],
+            stats: null,
+            matchType: initialType,
+            roleFilter: initialRole,
+            matchCount: initialCount,
+            previousMatchCount: initialCount,
+            serial: 0,
+            modelEl: q('[data-slot="model"]'),
+            nameInput: q('[data-slot="nameInput"]'),
+            pbLabel: q('[data-slot="pb"]'),
+            winRateLabel: q('[data-slot="wr"]'),
+            rankIcon: q('[data-slot="rankIcon"]'),
+            eloText: q('[data-slot="eloText"]'),
+            bestDuoLabel: q('[data-slot="bestDuoLabel"]'),
+            bestDuoBtn: q('[data-slot="bestDuoBtn"]'),
+            typeButtons: Array.from(col.querySelectorAll("[data-slot-type]")),
+            roleButtons: Array.from(col.querySelectorAll("[data-slot-role]")),
+            allCountEl: q('[data-slot="allCount"]'),
+            leadCountEl: q('[data-slot="leadCount"]'),
+            wingCountEl: q('[data-slot="wingCount"]'),
+            countSlider: q('[data-slot="countSlider"]'),
+            countInput: q('[data-slot="countInput"]'),
+            loadingEl: q('[data-slot="loading"]'),
+            loadingTextEl: q('[data-slot="loadingText"]'),
+            loadingParrotEl: q('[data-slot="loadingParrot"]'),
+            dataWrapEl: q('[data-slot="dataWrap"]'),
+            filteredCountEl: q('[data-slot="filteredCount"]'),
+            recordLabelEl: q('[data-slot="recordLabel"]'),
+            filteredRecordEl: q('[data-slot="filteredRecord"]'),
+            filteredCompletionsEl: q('[data-slot="filteredCompletions"]'),
+            filteredTimesEl: q('[data-slot="filteredTimes"]'),
+            matchesMetaEl: q('[data-slot="matchesMeta"]'),
+            matchesBodyEl: q('[data-slot="matchesBody"]'),
+            splitEls: {
+                overworld: q('[data-split="overworld"]'),
+                nether: q('[data-split="nether"]'),
+                bastion: q('[data-split="bastion"]'),
+                fortress: q('[data-split="fortress"]'),
+                blind: q('[data-split="blind"]'),
+                stronghold: q('[data-split="stronghold"]'),
+                end: q('[data-split="end"]'),
+                completion: q('[data-split="completion"]')
+            },
+            splitDiffEls: {
+                overworld: q('[data-split-diff="overworld"]'),
+                nether: q('[data-split-diff="nether"]'),
+                bastion: q('[data-split-diff="bastion"]'),
+                fortress: q('[data-split-diff="fortress"]'),
+                blind: q('[data-split-diff="blind"]'),
+                stronghold: q('[data-split-diff="stronghold"]'),
+                end: q('[data-split-diff="end"]'),
+                completion: q('[data-split-diff="completion"]')
+            },
+            timestampEls: {
+                enter_nether: q('[data-ts="enter_nether"]'),
+                enter_bastion: q('[data-ts="enter_bastion"]'),
+                enter_fortress: q('[data-ts="enter_fortress"]'),
+                blind: q('[data-ts="blind"]'),
+                enter_stronghold: q('[data-ts="enter_stronghold"]'),
+                enter_end: q('[data-ts="enter_end"]'),
+                avgCompletion: q('[data-ts="avgCompletion"]')
+            },
+            timestampDiffEls: {
+                enter_nether: q('[data-ts-diff="enter_nether"]'),
+                enter_bastion: q('[data-ts-diff="enter_bastion"]'),
+                enter_fortress: q('[data-ts-diff="enter_fortress"]'),
+                blind: q('[data-ts-diff="blind"]'),
+                enter_stronghold: q('[data-ts-diff="enter_stronghold"]'),
+                enter_end: q('[data-ts-diff="enter_end"]'),
+                avgCompletion: q('[data-ts-diff="avgCompletion"]')
+            },
+            overworldEls: {
+                buried_treasure: q('[data-ow="buried_treasure"]'),
+                village: q('[data-ow="village"]'),
+                shipwreck: q('[data-ow="shipwreck"]'),
+                desert_temple: q('[data-ow="desert_temple"]'),
+                ruined_portal: q('[data-ow="ruined_portal"]')
+            },
+            overworldDiffEls: {
+                buried_treasure: q('[data-ow-diff="buried_treasure"]'),
+                village: q('[data-ow-diff="village"]'),
+                shipwreck: q('[data-ow-diff="shipwreck"]'),
+                desert_temple: q('[data-ow-diff="desert_temple"]'),
+                ruined_portal: q('[data-ow-diff="ruined_portal"]')
+            },
+            bastionEls: {
+                bridge: q('[data-bastion="bridge"]'),
+                housing: q('[data-bastion="housing"]'),
+                stables: q('[data-bastion="stables"]'),
+                treasure: q('[data-bastion="treasure"]')
+            },
+            bastionDiffEls: {
+                bridge: q('[data-bastion-diff="bridge"]'),
+                housing: q('[data-bastion-diff="housing"]'),
+                stables: q('[data-bastion-diff="stables"]'),
+                treasure: q('[data-bastion-diff="treasure"]')
+            }
+        };
+
+        syncSlotButtons(slot);
+
+        slot.nameInput.addEventListener("blur", function() {
+            const nextIgn = slot.nameInput.value.trim();
+            if (!nextIgn || nextIgn.toLowerCase() === slot.ign.toLowerCase()) {
+                slot.nameInput.value = "";
+                return;
+            }
+            slot.ign = nextIgn;
+            slot.nameInput.placeholder = nextIgn;
+            slot.nameInput.value = "";
+            updateUrl();
+            loadVersusSlot(slot);
+        });
+
+        slot.nameInput.addEventListener("keydown", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                slot.nameInput.blur();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                slot.nameInput.value = "";
+                slot.nameInput.blur();
+            }
+        });
+
+        slot.bestDuoBtn.addEventListener("click", function() {
+            const duoName = slot.bestDuoBtn.dataset.player;
+            if (!duoName) return;
+            slot.ign = duoName;
+            slot.nameInput.placeholder = duoName;
+            updateUrl();
+            loadVersusSlot(slot);
+        });
+
+        slot.typeButtons.forEach(btn => {
+            btn.addEventListener("click", function() {
+                const nextType = btn.dataset.slotType;
+                if (nextType === slot.matchType) return;
+                slot.matchType = nextType;
+                syncSlotButtons(slot);
+                updateUrl();
+                fetchVersusSlotMatches(slot);
+            });
+        });
+
+        slot.roleButtons.forEach(btn => {
+            btn.addEventListener("click", function() {
+                const nextRole = btn.dataset.slotRole;
+                if (nextRole === slot.roleFilter) return;
+                slot.roleFilter = nextRole;
+                syncSlotButtons(slot);
+                updateUrl();
+                if (slot.user) {
+                    renderVersusSlot(slot);
+                    renderVersusDiffs();
+                }
+            });
+        });
+
+        slot.countSlider.addEventListener("input", function() {
+            slot.countInput.value = slot.countSlider.value;
+        });
+
+        slot.countSlider.addEventListener("change", function() {
+            commitSlotMatchCount(slot, slot.countSlider.value);
+        });
+
+        slot.countInput.addEventListener("blur", function() {
+            commitSlotMatchCount(slot, slot.countInput.value);
+        });
+
+        slot.countInput.addEventListener("keydown", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                slot.countInput.blur();
+            } else if (event.key === "Escape") {
+                event.preventDefault();
+                slot.countInput.value = String(slot.previousMatchCount);
+                slot.countInput.blur();
+            }
+        });
+
+        return slot;
+    }
+
+    function commitSlotMatchCount(slot, rawValue) {
+        const parsed = parseInt(String(rawValue).trim(), 10);
+        if (!Number.isFinite(parsed) || parsed < 1) {
+            slot.countInput.value = String(slot.previousMatchCount);
+            slot.countSlider.value = String(slot.previousMatchCount);
+            return;
+        }
+        const clamped = Math.min(Math.max(parsed, 1), MAX_MATCH_COUNT);
+        slot.countInput.value = String(clamped);
+        slot.countInput.placeholder = String(clamped);
+        slot.countSlider.value = String(clamped);
+        if (clamped === slot.previousMatchCount) return;
+        slot.matchCount = clamped;
+        slot.previousMatchCount = clamped;
+        updateUrl();
+        fetchVersusSlotMatches(slot);
+    }
+
+    function syncSlotButtons(slot) {
+        slot.typeButtons.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.slotType === slot.matchType)));
+        slot.roleButtons.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.slotRole === slot.roleFilter)));
+    }
+
+    async function loadVersusSlot(slot) {
+        const serial = ++slot.serial;
+        slot.user = null;
+        slot.matches = [];
+        slot.stats = null;
+        slot.modelEl.src = SKIN_RENDER_BASE + encodeURIComponent(slot.ign);
+        slot.dataWrapEl.style.display = "none";
+        slot.loadingEl.style.display = "block";
+        slot.loadingTextEl.textContent = "Loading . .";
+        slot.loadingParrotEl.src = randomParrot();
+        slot.loadingParrotEl.style.display = "inline";
+
+        try {
+            const userRes = await fetch(TANDEM_API_BASE + "/users/" + encodeURIComponent(slot.ign));
+            if (serial !== slot.serial || !isVersusMode) return;
+
+            if (!userRes.ok) {
+                slot.loadingParrotEl.style.display = "none";
+                slot.loadingTextEl.textContent = userRes.status === 404 ? "Player not found on MCSR Tandem" : "Tandem API error (" + userRes.status + ")";
+                return;
+            }
+
+            const userPayload = await userRes.json();
+            if (serial !== slot.serial || !isVersusMode) return;
+            if (userPayload.status !== "success" || !userPayload.data) {
+                slot.loadingParrotEl.style.display = "none";
+                slot.loadingTextEl.textContent = "Unable to load player profile";
+                return;
+            }
+
+            slot.user = userPayload.data;
+            slot.ign = slot.user.name || slot.ign;
+            slot.nameInput.placeholder = slot.ign;
+            slot.modelEl.src = SKIN_RENDER_BASE + encodeURIComponent(slot.ign);
+            renderNameplateInto(slot.user, slot);
+            updateVersusTitle();
+            updateUrl();
+
+            await fetchVersusSlotMatches(slot, serial);
+        } catch (error) {
+            if (serial !== slot.serial || !isVersusMode) return;
+            console.error("Tandem versus user fetch failed:", error);
+            slot.loadingParrotEl.style.display = "none";
+            slot.loadingTextEl.textContent = "Failed to reach MCSR Tandem API";
+        }
+    }
+
+    async function fetchVersusSlotMatches(slot, existingSerial) {
+        const serial = existingSerial != null ? existingSerial : ++slot.serial;
+        slot.dataWrapEl.style.display = "none";
+        slot.loadingEl.style.display = "block";
+        slot.loadingTextEl.textContent = "Loading matches . .";
+        slot.loadingParrotEl.src = randomParrot();
+        slot.loadingParrotEl.style.display = "inline";
+
+        try {
+            const query = new URLSearchParams({
+                type: slot.matchType,
+                count: String(slot.matchCount)
+            });
+            const url = TANDEM_API_BASE + "/users/" + encodeURIComponent(slot.user ? slot.user.uuid : slot.ign) + "/matches?" + query.toString();
+            const res = await fetch(url);
+            if (serial !== slot.serial || !isVersusMode) return;
+
+            if (!res.ok) {
+                slot.loadingParrotEl.style.display = "none";
+                slot.loadingTextEl.textContent = "Failed to load matches (" + res.status + ")";
+                return;
+            }
+
+            const payload = await res.json();
+            if (serial !== slot.serial || !isVersusMode) return;
+
+            slot.matches = Array.isArray(payload.data) ? payload.data : [];
+            slot.loadingEl.style.display = "none";
+            slot.dataWrapEl.style.display = "block";
+            renderVersusSlot(slot);
+            renderVersusDiffs();
+        } catch (error) {
+            if (serial !== slot.serial || !isVersusMode) return;
+            console.error("Tandem versus matches fetch failed:", error);
+            slot.loadingParrotEl.style.display = "none";
+            slot.loadingTextEl.textContent = "Failed to fetch Tandem matches";
+        }
+    }
+
+    function renderVersusSlot(slot) {
+        const stats = computeTandemStats(slot.matches, slot.user, slot.ign, slot.roleFilter, slot.matchType);
+        slot.stats = stats;
+        applyComputedStatsToDom(stats, {
+            allCountEl: slot.allCountEl,
+            leadCountEl: slot.leadCountEl,
+            wingCountEl: slot.wingCountEl,
+            filteredCountEl: slot.filteredCountEl,
+            recordLabelEl: slot.recordLabelEl,
+            filteredRecordEl: slot.filteredRecordEl,
+            filteredCompletionsEl: slot.filteredCompletionsEl,
+            filteredTimesEl: slot.filteredTimesEl,
+            splitEls: slot.splitEls,
+            timestampEls: slot.timestampEls,
+            overworldEls: slot.overworldEls,
+            bastionEls: slot.bastionEls,
+            matchesMetaEl: slot.matchesMetaEl,
+            matchesBodyEl: slot.matchesBodyEl,
+            onSelectPlayer: function(name) {
+                slot.ign = name;
+                slot.nameInput.placeholder = name;
+                updateUrl();
+                loadVersusSlot(slot);
+            }
+        });
+    }
+
+    function renderVersusDiffs() {
+        const s1 = versusSlots[0] && versusSlots[0].stats;
+        const s2 = versusSlots[1] && versusSlots[1].stats;
+        if (!s1 || !s2) return;
+
+        for (const key of SPLIT_KEYS) {
+            const a1 = avgOf(s1.splits[key]);
+            const a2 = avgOf(s2.splits[key]);
+            setDiffBadge(versusSlots[0].splitDiffEls[key], a1, a2);
+            setDiffBadge(versusSlots[1].splitDiffEls[key], a2, a1);
+        }
+
+        setDiffBadge(versusSlots[0].splitDiffEls.completion, s1.completionAvgMs, s2.completionAvgMs);
+        setDiffBadge(versusSlots[1].splitDiffEls.completion, s2.completionAvgMs, s1.completionAvgMs);
+
+        for (const key of TIMESTAMP_KEYS) {
+            const a1 = avgOf(s1.timestamps[key]);
+            const a2 = avgOf(s2.timestamps[key]);
+            setDiffBadge(versusSlots[0].timestampDiffEls[key], a1, a2);
+            setDiffBadge(versusSlots[1].timestampDiffEls[key], a2, a1);
+        }
+        const c1 = avgOf(s1.timestamps.completions);
+        const c2 = avgOf(s2.timestamps.completions);
+        setDiffBadge(versusSlots[0].timestampDiffEls.avgCompletion, c1, c2);
+        setDiffBadge(versusSlots[1].timestampDiffEls.avgCompletion, c2, c1);
+
+        for (const key of OVERWORLD_KEYS) {
+            const a1 = avgOf(s1.overworlds[key]);
+            const a2 = avgOf(s2.overworlds[key]);
+            setDiffBadge(versusSlots[0].overworldDiffEls[key], a1, a2);
+            setDiffBadge(versusSlots[1].overworldDiffEls[key], a2, a1);
+        }
+
+        for (const key of BASTION_KEYS) {
+            const a1 = avgOf(s1.bastions[key]);
+            const a2 = avgOf(s2.bastions[key]);
+            setDiffBadge(versusSlots[0].bastionDiffEls[key], a1, a2);
+            setDiffBadge(versusSlots[1].bastionDiffEls[key], a2, a1);
+        }
+    }
+
+    function avgOf(pair) {
+        if (!pair || !pair[1]) return null;
+        return pair[0] / pair[1];
+    }
+
+    function setDiffBadge(el, mine, theirs) {
+        if (!el) return;
+        el.className = "tandemDiff";
+        if (mine == null || theirs == null || !Number.isFinite(mine) || !Number.isFinite(theirs)) {
+            el.textContent = "";
+            return;
+        }
+        const diff = mine - theirs;
+        const absRounded = Math.round(Math.abs(diff) / 1000) * 1000;
+        if (absRounded === 0) {
+            el.classList.add("isEven");
+            el.textContent = "(00:00)";
+        } else if (diff < 0) {
+            el.classList.add("isBetter");
+            el.textContent = "(-" + formatMs(Math.abs(diff)) + ")";
+        } else {
+            el.classList.add("isWorse");
+            el.textContent = "(+" + formatMs(diff) + ")";
+        }
+    }
+
+    function updateVersusTitle() {
+        const p1 = versusSlots[0] ? versusSlots[0].ign : "";
+        const p2 = versusSlots[1] ? versusSlots[1].ign : "";
+        if (p1 && p2) pageTitle.textContent = p1 + " vs " + p2 + " | Tandem";
     }
 
     function syncTypeButtons() {
@@ -871,12 +1610,28 @@
     function updateUrl() {
         const url = new URL(window.location.href);
         url.pathname = "/";
+        url.search = "";
         url.searchParams.set("view", "tandem");
-        if (currentIgn) url.searchParams.set("player", currentIgn);
-        else url.searchParams.delete("player");
-        url.searchParams.set("type", matchType);
-        url.searchParams.set("role", roleFilter);
-        url.searchParams.set("count", String(matchCount));
+
+        if (isVersusMode && versusSlots.length === 2) {
+            const s1 = versusSlots[0];
+            const s2 = versusSlots[1];
+            url.searchParams.set("versus", "1");
+            url.searchParams.set("p1", s1.ign);
+            url.searchParams.set("p2", s2.ign);
+            url.searchParams.set("type1", s1.matchType);
+            url.searchParams.set("role1", s1.roleFilter);
+            url.searchParams.set("count1", String(s1.matchCount));
+            url.searchParams.set("type2", s2.matchType);
+            url.searchParams.set("role2", s2.roleFilter);
+            url.searchParams.set("count2", String(s2.matchCount));
+        } else {
+            if (currentIgn) url.searchParams.set("player", currentIgn);
+            url.searchParams.set("type", matchType);
+            url.searchParams.set("role", roleFilter);
+            url.searchParams.set("count", String(matchCount));
+        }
+
         history.replaceState(null, "", url.pathname + url.search + url.hash);
         const tandemTab = document.getElementById("tandemTab");
         if (tandemTab) tandemTab.href = url.pathname + url.search + url.hash;
@@ -921,6 +1676,10 @@
             .split("_")
             .map(part => part ? part[0].toUpperCase() + part.slice(1) : "")
             .join(" ");
+    }
+
+    function escapeAttr(str) {
+        return String(str || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
     }
 
     function createSpan(className, text) {
